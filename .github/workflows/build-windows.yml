@@ -1,0 +1,86 @@
+# Build Freefall for Windows (the Windows MSI installer).
+# Put this file at .github/workflows/build-freefall-windows.yml in your repo.
+# Put the Freefall source zip (freefall-desktop.zip) in the repo root,
+# OR put the Freefall source files in the repo root.
+name: Build Freefall for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  RUST_TOOLCHAIN: "1.98.1"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Find the project folder
+        shell: bash
+        run: |
+          dir=""
+          if [ -f clients/windows/packaging/build-msi.ps1 ] && [ -f pyproject.toml ]; then
+            dir="."
+          else
+            z=$(ls *freefall*.zip 2>/dev/null | head -n 1)
+            [ -n "$z" ] || z=$(ls *.zip 2>/dev/null | head -n 1)
+            if [ -n "$z" ]; then
+              echo "Unpacking $z"
+              rm -rf _src
+              mkdir -p _src
+              python -m zipfile -e "$z" _src
+            fi
+            spec=$(find _src -path '*/clients/windows/packaging/build-msi.ps1' 2>/dev/null | head -n 1)
+            if [ -n "$spec" ]; then dir=$(cd "$(dirname "$spec")/../../.." && pwd); fi
+          fi
+          if [ -z "$dir" ]; then
+            echo "Freefall source not found. Upload freefall-desktop.zip to the repository root."
+            ls -la
+            exit 1
+          fi
+          echo "Project folder: $dir"
+          ls -la "$dir"
+          echo "PROJECT_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Rust toolchain (pinned)
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Build Freefall MSI
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: pwsh
+        run: |
+          $version = (python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          Write-Host "Freefall version: $version"
+          clients/windows/packaging/build-msi.ps1 -HostPython python -Version $version
+          if ($LASTEXITCODE -ne 0) { throw "MSI build failed" }
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item "clients/windows/packaging/out/Freefall-$version-x64.msi" "out/Freefall-Windows-x64.msi"
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Freefall-Windows
+          path: ${{ env.PROJECT_DIR }}/out/Freefall-Windows-x64.msi
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Attach to release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.PROJECT_DIR }}/out/Freefall-Windows-x64.msi
