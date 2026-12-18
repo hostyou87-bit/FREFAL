@@ -50,8 +50,9 @@ jobs:
             ls -la
             exit 1
           fi
-          echo "Project folder: $dir"
+                    echo "Project folder: $dir"
           ls -la "$dir"
+          if command -v cygpath >/dev/null 2>&1; then dir=$(cygpath -w "$dir"); fi
           echo "PROJECT_DIR=$dir" >> "$GITHUB_ENV"
 
       - name: Rust toolchain (pinned)
